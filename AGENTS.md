@@ -36,6 +36,9 @@
 - After changes run `cargo test` and `cargo clippy --all-targets -- -D warnings`.
   The encoder gets an independent decoder in its tests, symphonia's, which reads
   every frame back bit for bit.
-- Do not run `cargo fmt`. Errors are `thiserror`: every caller branches on them.
+- Rust is kept as `cargo fmt` formats it under `rustfmt.toml`, `tools/bench`
+  outside the workspace through `--manifest-path`, and CI checks it. A
+  `cargo fmt` reformat alone runs neither the tests nor clippy.
+- Errors are `thiserror`: every caller branches on them.
 - A release is the version in `Cargo.toml` bumped and tagged `v<version>` on
   `main`; users pin the tag.
