@@ -53,7 +53,11 @@ impl Shape {
         self.samples() * self.bits.div_ceil(8) as usize
     }
     fn name(&self) -> String {
-        let rate = if self.rate.is_multiple_of(1000) { format!("{}k", self.rate / 1000) } else { format!("{:.1}k", self.rate as f64 / 1000.0) };
+        let rate = if self.rate.is_multiple_of(1000) {
+            format!("{}k", self.rate / 1000)
+        } else {
+            format!("{:.1}k", self.rate as f64 / 1000.0)
+        };
         let channels = match self.channels {
             1 => "mono",
             2 => "stereo",
@@ -94,7 +98,8 @@ fn signal(shape: Shape, blocks: usize, kind: &str) -> Vec<i32> {
                 let mut l = 0.0;
                 for (k, f) in [220.0, 277.18, 329.63].iter().enumerate() {
                     for h in 1..=5 {
-                        l += (0.3 / (h as f64 * (k + 1) as f64)) * (t * f * vib * h as f64 * TAU).sin();
+                        l += (0.3 / (h as f64 * (k + 1) as f64))
+                            * (t * f * vib * h as f64 * TAU).sin();
                     }
                 }
                 let bass = 0.2 * (t * 55.0 * TAU).sin();
@@ -154,9 +159,18 @@ struct LibFlac {
     shape: Shape,
     level: u32,
 }
-unsafe extern "C" fn keep(_e: *const flac_sys::FLAC__StreamEncoder, buffer: *const u8, bytes: usize, samples: u32, _f: u32, client: *mut c_void) -> flac_sys::FLAC__StreamEncoderWriteStatus {
+unsafe extern "C" fn keep(
+    _e: *const flac_sys::FLAC__StreamEncoder,
+    buffer: *const u8,
+    bytes: usize,
+    samples: u32,
+    _f: u32,
+    client: *mut c_void,
+) -> flac_sys::FLAC__StreamEncoderWriteStatus {
     if samples > 0 {
-        unsafe { (*client.cast::<Vec<u8>>()).extend_from_slice(std::slice::from_raw_parts(buffer, bytes)) };
+        unsafe {
+            (*client.cast::<Vec<u8>>()).extend_from_slice(std::slice::from_raw_parts(buffer, bytes))
+        };
     }
     flac_sys::FLAC__StreamEncoderWriteStatus_FLAC__STREAM_ENCODER_WRITE_STATUS_OK
 }
@@ -171,8 +185,25 @@ impl Coder for LibFlac {
             flac_sys::FLAC__stream_encoder_set_sample_rate(e, self.shape.rate);
             flac_sys::FLAC__stream_encoder_set_compression_level(e, self.level);
             flac_sys::FLAC__stream_encoder_set_blocksize(e, self.shape.block() as u32);
-            assert_eq!(flac_sys::FLAC__stream_encoder_init_stream(e, Some(keep), None, None, None, ptr::from_mut(out).cast()), 0);
-            assert_ne!(flac_sys::FLAC__stream_encoder_process_interleaved(e, block.as_ptr(), self.shape.block() as u32), 0);
+            assert_eq!(
+                flac_sys::FLAC__stream_encoder_init_stream(
+                    e,
+                    Some(keep),
+                    None,
+                    None,
+                    None,
+                    ptr::from_mut(out).cast()
+                ),
+                0
+            );
+            assert_ne!(
+                flac_sys::FLAC__stream_encoder_process_interleaved(
+                    e,
+                    block.as_ptr(),
+                    self.shape.block() as u32
+                ),
+                0
+            );
             assert_ne!(flac_sys::FLAC__stream_encoder_finish(e), 0);
             flac_sys::FLAC__stream_encoder_delete(e);
         }
@@ -199,7 +230,14 @@ impl Coder for Own {
 /// the block cold or always finds it warmed by another, and the passes
 /// run for `least_ms` a coder, so that each is timed as long as it would
 /// be alone: the coders compared share the machine's state block by block.
-fn measure(shape: Shape, samples: &[i32], coders: &mut [(&'static str, Box<dyn Coder>)], passes: usize, least_ms: u128, label: &str) -> Vec<(&'static str, Measured)> {
+fn measure(
+    shape: Shape,
+    samples: &[i32],
+    coders: &mut [(&'static str, Box<dyn Coder>)],
+    passes: usize,
+    least_ms: u128,
+    label: &str,
+) -> Vec<(&'static str, Measured)> {
     let blocks = samples.len() / shape.samples();
     let n = coders.len();
     let mut out = Vec::new();
@@ -232,11 +270,16 @@ fn measure(shape: Shape, samples: &[i32], coders: &mut [(&'static str, Box<dyn C
         }
     };
     let mut least = vec![vec![f64::INFINITY; blocks]; n];
-    let (mut mean, mut p99, mut worst) = (vec![f64::INFINITY; n], vec![f64::INFINITY; n], vec![f64::INFINITY; n]);
+    let (mut mean, mut p99, mut worst) = (
+        vec![f64::INFINITY; n],
+        vec![f64::INFINITY; n],
+        vec![f64::INFINITY; n],
+    );
     for _ in 0..passes {
         let start = Instant::now();
         let mut done = 0;
-        let (mut sum, mut p, mut w) = (vec![0.0; n], vec![f64::INFINITY; n], vec![f64::INFINITY; n]);
+        let (mut sum, mut p, mut w) =
+            (vec![0.0; n], vec![f64::INFINITY; n], vec![f64::INFINITY; n]);
         // At least `least_ms` of passes a coder, so a short signal is timed
         // long enough, and as long with the coders together as apart.
         while done == 0 || start.elapsed().as_millis() < least_ms * n as u128 {
@@ -263,12 +306,28 @@ fn measure(shape: Shape, samples: &[i32], coders: &mut [(&'static str, Box<dyn C
         .iter()
         .enumerate()
         .map(|(k, (name, _))| {
-            let worst_at = (0..blocks).max_by(|&a, &b| least[k][a].total_cmp(&least[k][b])).unwrap_or(0);
+            let worst_at = (0..blocks)
+                .max_by(|&a, &b| least[k][a].total_cmp(&least[k][b]))
+                .unwrap_or(0);
             if let Some(dump) = dump_path(label, name) {
-                let lines: String = least[k].iter().zip(&sizes[k]).enumerate().map(|(i, (t, s))| format!("{i}\t{t:.2}\t{s}\n")).collect();
+                let lines: String = least[k]
+                    .iter()
+                    .zip(&sizes[k])
+                    .enumerate()
+                    .map(|(i, (t, s))| format!("{i}\t{t:.2}\t{s}\n"))
+                    .collect();
                 std::fs::write(dump, lines).unwrap();
             }
-            (*name, Measured { mean: mean[k], p99: p99[k], worst: worst[k], worst_at, bytes: sizes[k].iter().sum::<usize>() as f64 / blocks as f64 })
+            (
+                *name,
+                Measured {
+                    mean: mean[k],
+                    p99: p99[k],
+                    worst: worst[k],
+                    worst_at,
+                    bytes: sizes[k].iter().sum::<usize>() as f64 / blocks as f64,
+                },
+            )
         })
         .collect()
 }
@@ -285,7 +344,11 @@ struct Measured {
 impl std::fmt::Display for Measured {
     /// The measurement's members of a line's JSON object, after the sound's.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "\"us\":{:.2},\"p99\":{:.2},\"worst\":{:.2},\"worst_at\":{},\"bytes\":{:.1}", self.mean, self.p99, self.worst, self.worst_at, self.bytes)
+        write!(
+            f,
+            "\"us\":{:.2},\"p99\":{:.2},\"worst\":{:.2},\"worst_at\":{},\"bytes\":{:.1}",
+            self.mean, self.p99, self.worst, self.worst_at, self.bytes
+        )
     }
 }
 
@@ -309,17 +372,46 @@ fn json(s: &str) -> String {
 /// directory for a file a measurement.
 fn dump_path(label: &str, coder: &str) -> Option<PathBuf> {
     let dir = std::env::var_os("BLOCKS")?;
-    let safe: String = label.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else { '_' }).collect();
+    let safe: String = label
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     Some(PathBuf::from(dir).join(format!("{safe}-{coder}.tsv")))
 }
 
 fn coders(shape: Shape) -> Vec<(&'static str, Box<dyn Coder>)> {
     let block = shape.block() as u16;
     vec![
-        ("libflac-5", Box::new(RefCoder(libflac_ref::Encoder::new(libflac_ref::Stream { rate: shape.rate, channels: shape.channels, bits: shape.bits, block }).unwrap()))),
+        (
+            "libflac-5",
+            Box::new(RefCoder(
+                libflac_ref::Encoder::new(libflac_ref::Stream {
+                    rate: shape.rate,
+                    channels: shape.channels,
+                    bits: shape.bits,
+                    block,
+                })
+                .unwrap(),
+            )),
+        ),
         ("libflac-0", Box::new(LibFlac { shape, level: 0 })),
         ("libflac-8", Box::new(LibFlac { shape, level: 8 })),
-        ("sound-flac", Box::new(Own(sound_flac::Encoder::new(sound_flac::Stream { rate: shape.rate, channels: shape.channels, bits: shape.bits, block }).unwrap()))),
+        (
+            "sound-flac",
+            Box::new(Own(sound_flac::Encoder::new(sound_flac::Stream {
+                rate: shape.rate,
+                channels: shape.channels,
+                bits: shape.bits,
+                block,
+            })
+            .unwrap())),
+        ),
     ]
 }
 
@@ -328,7 +420,11 @@ fn coders(shape: Shape) -> Vec<(&'static str, Box<dyn Coder>)> {
 /// samples interleaved, sign-extended to i32.
 fn wav(path: &Path) -> (Shape, Vec<i32>) {
     let bytes = std::fs::read(path).unwrap();
-    assert!(&bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE", "{}: not a WAV", path.display());
+    assert!(
+        &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE",
+        "{}: not a WAV",
+        path.display()
+    );
     let u16_at = |i: usize| u16::from_le_bytes([bytes[i], bytes[i + 1]]);
     let u32_at = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
     let (mut shape, mut data, mut container) = (None, None, 0u8);
@@ -353,7 +449,11 @@ fn wav(path: &Path) -> (Shape, Vec<i32>) {
                     assert!(tag == 1, "{}: not PCM", path.display());
                     container
                 };
-                shape = Some(Shape { rate: u32_at(body + 4), channels: u16_at(body + 2) as u8, bits });
+                shape = Some(Shape {
+                    rate: u32_at(body + 4),
+                    channels: u16_at(body + 2) as u8,
+                    bits,
+                });
             }
             b"data" => data = Some(&bytes[body..(body + len).min(bytes.len())]),
             _ => {}
@@ -362,7 +462,12 @@ fn wav(path: &Path) -> (Shape, Vec<i32>) {
     }
     let (shape, data) = (shape.expect("fmt chunk"), data.expect("data chunk"));
     let width = container.div_ceil(8) as usize;
-    assert!((1..=4).contains(&width) && shape.bits <= container, "{}: {} bits in {container}", path.display(), shape.bits);
+    assert!(
+        (1..=4).contains(&width) && shape.bits <= container,
+        "{}: {} bits in {container}",
+        path.display(),
+        shape.bits
+    );
     // The sample left-justified in 32 bits, as its valid bits sit at the top
     // of its container, then down to its valid bits.
     let samples = data
@@ -381,12 +486,17 @@ fn wav(path: &Path) -> (Shape, Vec<i32>) {
 }
 
 fn wavs(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
             wavs(&path, out);
-        } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav")) {
+        } else if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
+        {
             out.push(path);
         }
     }
@@ -394,28 +504,78 @@ fn wavs(dir: &Path, out: &mut Vec<PathBuf>) {
 
 fn main() {
     let shapes = [
-        Shape { rate: 48_000, channels: 2, bits: 16 },
-        Shape { rate: 44_100, channels: 2, bits: 16 },
-        Shape { rate: 96_000, channels: 2, bits: 16 },
-        Shape { rate: 48_000, channels: 1, bits: 16 },
-        Shape { rate: 48_000, channels: 2, bits: 8 },
-        Shape { rate: 48_000, channels: 2, bits: 24 },
+        Shape {
+            rate: 48_000,
+            channels: 2,
+            bits: 16,
+        },
+        Shape {
+            rate: 44_100,
+            channels: 2,
+            bits: 16,
+        },
+        Shape {
+            rate: 96_000,
+            channels: 2,
+            bits: 16,
+        },
+        Shape {
+            rate: 48_000,
+            channels: 1,
+            bits: 16,
+        },
+        Shape {
+            rate: 48_000,
+            channels: 2,
+            bits: 8,
+        },
+        Shape {
+            rate: 48_000,
+            channels: 2,
+            bits: 24,
+        },
     ];
-    let only: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("coder=")).collect();
-    let coder_only: Option<Vec<String>> = std::env::args().find_map(|a| a.strip_prefix("coder=").map(|c| c.split(',').map(str::to_owned).collect()));
-    let chosen = |name: &str| coder_only.as_deref().is_none_or(|cs| cs.iter().any(|c| name.contains(c.as_str())));
+    let only: Vec<String> = std::env::args()
+        .skip(1)
+        .filter(|a| !a.starts_with("coder="))
+        .collect();
+    let coder_only: Option<Vec<String>> = std::env::args().find_map(|a| {
+        a.strip_prefix("coder=")
+            .map(|c| c.split(',').map(str::to_owned).collect())
+    });
+    let chosen = |name: &str| {
+        coder_only
+            .as_deref()
+            .is_none_or(|cs| cs.iter().any(|c| name.contains(c.as_str())))
+    };
     // `INTERLEAVE=1` times the chosen coders together, every block by each
     // in turn; unset, empty, `0` or `false`, each coder on its own, one
     // after another.
-    let interleave = std::env::var("INTERLEAVE").is_ok_and(|v| !matches!(v.trim(), "" | "0" | "false"));
-    let run = |shape: Shape, samples: &[i32], passes: usize, least_ms: u128, label: &str| -> Vec<(&'static str, Measured)> {
-        let mut chosen: Vec<(&'static str, Box<dyn Coder>)> = coders(shape).into_iter().filter(|(n, _)| chosen(n)).collect();
+    let interleave =
+        std::env::var("INTERLEAVE").is_ok_and(|v| !matches!(v.trim(), "" | "0" | "false"));
+    let run = |shape: Shape,
+               samples: &[i32],
+               passes: usize,
+               least_ms: u128,
+               label: &str|
+     -> Vec<(&'static str, Measured)> {
+        let mut chosen: Vec<(&'static str, Box<dyn Coder>)> = coders(shape)
+            .into_iter()
+            .filter(|(n, _)| chosen(n))
+            .collect();
         let step = if interleave { chosen.len().max(1) } else { 1 };
-        chosen.chunks_mut(step).flat_map(|group| measure(shape, samples, group, passes, least_ms, label)).collect()
+        chosen
+            .chunks_mut(step)
+            .flat_map(|group| measure(shape, samples, group, passes, least_ms, label))
+            .collect()
     };
     let list = |var: &str, all: Vec<String>| -> Vec<String> {
         match std::env::var(var) {
-            Ok(v) => v.split(',').filter(|s| !s.is_empty()).map(str::to_owned).collect(),
+            Ok(v) => v
+                .split(',')
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect(),
             Err(_) => all,
         }
     };
@@ -428,17 +588,30 @@ fn main() {
         for kind in kinds.iter().map(String::as_str) {
             let samples = signal(shape, 50, kind);
             for (coder_name, measured) in run(shape, &samples, 5, 60, &format!("{name}-{kind}")) {
-                println!("{{\"shape\":{},\"block\":{},\"pcm\":{},\"kind\":{},\"coder\":{},{measured}}}", json(&name), shape.block(), shape.pcm_bytes(), json(kind), json(coder_name));
+                println!(
+                    "{{\"shape\":{},\"block\":{},\"pcm\":{},\"kind\":{},\"coder\":{},{measured}}}",
+                    json(&name),
+                    shape.block(),
+                    shape.pcm_bytes(),
+                    json(kind),
+                    json(coder_name)
+                );
             }
         }
     }
-    let dir = std::env::var("SAMPLES").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("tmp/samples"));
+    let dir = std::env::var("SAMPLES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("tmp/samples"));
     let mut files = Vec::new();
     wavs(&dir, &mut files);
     files.sort();
     let wanted = list("FILES", Vec::new());
     for path in files {
-        let file = path.strip_prefix(&dir).unwrap_or(&path).to_string_lossy().replace(' ', "_");
+        let file = path
+            .strip_prefix(&dir)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace(' ', "_");
         if !wanted.is_empty() && !wanted.iter().any(|w| file.contains(w.as_str())) {
             continue;
         }
@@ -447,8 +620,24 @@ fn main() {
             continue;
         }
         let seconds = samples.len() / shape.samples() / 50;
-        for (coder_name, measured) in run(shape, &samples, 3, 0, path.file_stem().unwrap_or_default().to_string_lossy().as_ref()) {
-            println!("{{\"shape\":{},\"block\":{},\"pcm\":{},\"file\":{},\"seconds\":{seconds},\"coder\":{},{measured}}}", json(&shape.name()), shape.block(), shape.pcm_bytes(), json(&file), json(coder_name));
+        for (coder_name, measured) in run(
+            shape,
+            &samples,
+            3,
+            0,
+            path.file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .as_ref(),
+        ) {
+            println!(
+                "{{\"shape\":{},\"block\":{},\"pcm\":{},\"file\":{},\"seconds\":{seconds},\"coder\":{},{measured}}}",
+                json(&shape.name()),
+                shape.block(),
+                shape.pcm_bytes(),
+                json(&file),
+                json(coder_name)
+            );
         }
     }
 }
