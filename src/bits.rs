@@ -15,7 +15,11 @@ pub struct BitWriter<'a> {
 
 impl<'a> BitWriter<'a> {
     pub fn new(out: &'a mut Vec<u8>) -> Self {
-        Self { out, acc: 0, free: 64 }
+        Self {
+            out,
+            acc: 0,
+            free: 64,
+        }
     }
 
     /// The low `bits` of `value`, at most 63 of them; anything above is masked
@@ -88,7 +92,13 @@ impl<'a> BitWriter<'a> {
         fn one(out: &mut Vec<u8>, acc: &mut u64, free: &mut u32, u: u32, k: u32) {
             let total = (u >> k) + 1 + k;
             if total <= 63 {
-                fit(out, acc, free, (1u64 << k) | u64::from(u & ((1u32 << k) - 1)), total);
+                fit(
+                    out,
+                    acc,
+                    free,
+                    (1u64 << k) | u64::from(u & ((1u32 << k) - 1)),
+                    total,
+                );
             } else {
                 let mut zeros = u >> k;
                 while zeros > 63 {
@@ -96,12 +106,25 @@ impl<'a> BitWriter<'a> {
                     zeros -= 63;
                 }
                 fit(out, acc, free, 0, zeros);
-                fit(out, acc, free, (1u64 << k) | u64::from(u & ((1u32 << k) - 1)), 1 + k);
+                fit(
+                    out,
+                    acc,
+                    free,
+                    (1u64 << k) | u64::from(u & ((1u32 << k) - 1)),
+                    1 + k,
+                );
             }
         }
         /// Two codes as one where they fit a word, else each on its own.
         #[inline(always)]
-        fn pair(out: &mut Vec<u8>, acc: &mut u64, free: &mut u32, (a, b): (u32, u32), (ta, tb): (u32, u32), k: u32) {
+        fn pair(
+            out: &mut Vec<u8>,
+            acc: &mut u64,
+            free: &mut u32,
+            (a, b): (u32, u32),
+            (ta, tb): (u32, u32),
+            k: u32,
+        ) {
             if ta + tb <= 63 {
                 let mask = (1u32 << k) - 1;
                 let code = |u: u32| (1u64 << k) | u64::from(u & mask);
@@ -135,7 +158,13 @@ impl<'a> BitWriter<'a> {
                 let (t1, t2, t3) = (len(u1), len(u2), len(u3));
                 let total = t1 + t2 + t3;
                 if total <= 63 {
-                    fit(out, &mut acc, &mut free, (((code(u1) << t2) | code(u2)) << t3) | code(u3), total);
+                    fit(
+                        out,
+                        &mut acc,
+                        &mut free,
+                        (((code(u1) << t2) | code(u2)) << t3) | code(u3),
+                        total,
+                    );
                 } else {
                     pair(out, &mut acc, &mut free, (u1, u2), (t1, t2), k);
                     one(out, &mut acc, &mut free, u3, k);
@@ -159,7 +188,8 @@ impl<'a> BitWriter<'a> {
     /// Zero bits up to the next byte, and every byte out.
     pub fn align(&mut self) {
         let held = (64 - self.free).div_ceil(8);
-        self.out.extend_from_slice(&self.acc.to_be_bytes()[..held as usize]);
+        self.out
+            .extend_from_slice(&self.acc.to_be_bytes()[..held as usize]);
         self.acc = 0;
         self.free = 64;
     }
@@ -172,7 +202,11 @@ const fn table8() -> [u8; 256] {
         let mut crc = i as u8;
         let mut bit = 0;
         while bit < 8 {
-            crc = if crc & 0x80 != 0 { (crc << 1) ^ 0x07 } else { crc << 1 };
+            crc = if crc & 0x80 != 0 {
+                (crc << 1) ^ 0x07
+            } else {
+                crc << 1
+            };
             bit += 1;
         }
         table[i] = crc;
@@ -190,7 +224,11 @@ const fn tables16() -> [[u16; 256]; 8] {
         let mut crc = (i as u16) << 8;
         let mut bit = 0;
         while bit < 8 {
-            crc = if crc & 0x8000 != 0 { (crc << 1) ^ 0x8005 } else { crc << 1 };
+            crc = if crc & 0x8000 != 0 {
+                (crc << 1) ^ 0x8005
+            } else {
+                crc << 1
+            };
             bit += 1;
         }
         tables[0][i] = crc;
@@ -249,7 +287,9 @@ static POWERS16: [u16; 32] = powers16();
 
 /// The frame header's CRC: polynomial 0x07, from zero.
 pub fn crc8(bytes: &[u8]) -> u8 {
-    bytes.iter().fold(0u8, |crc, &byte| CRC8[usize::from(crc ^ byte)])
+    bytes
+        .iter()
+        .fold(0u8, |crc, &byte| CRC8[usize::from(crc ^ byte)])
 }
 
 /// The frame's CRC: polynomial 0x8005, from zero. The frame is taken as two
@@ -270,7 +310,9 @@ pub fn crc16(bytes: &[u8]) -> u16 {
     for y in &others[eights.len()..] {
         b = crc16_eight(b, y);
     }
-    let b = rest.iter().fold(b, |crc, &byte| (crc << 8) ^ CRC16[0][usize::from((crc >> 8) as u8 ^ byte)]);
+    let b = rest.iter().fold(b, |crc, &byte| {
+        (crc << 8) ^ CRC16[0][usize::from((crc >> 8) as u8 ^ byte)]
+    });
     carry16(a, second.len()) ^ b
 }
 
@@ -291,7 +333,11 @@ fn crc16_eight(crc: u16, &[b0, b1, b2, b3, b4, b5, b6, b7]: &[u8; 8]) -> u16 {
 /// each bit of `n`.
 fn carry16(crc: u16, n: usize) -> u16 {
     debug_assert!(u32::try_from(n).is_ok());
-    POWERS16.iter().enumerate().filter(|&(j, _)| n >> j & 1 != 0).fold(crc, |crc, (_, &p)| mulmod16(crc, p))
+    POWERS16
+        .iter()
+        .enumerate()
+        .filter(|&(j, _)| n >> j & 1 != 0)
+        .fold(crc, |crc, (_, &p)| mulmod16(crc, p))
 }
 
 #[cfg(test)]
@@ -308,7 +354,9 @@ mod tests {
         assert_eq!(crc16(b"123456789"), 0xFEE8);
         let bytes: Vec<u8> = (0..300u32).map(|i| (i * 37 + 11) as u8).collect();
         for len in 0..bytes.len() {
-            let slow = bytes[..len].iter().fold(0u16, |crc, &byte| (crc << 8) ^ CRC16[0][usize::from((crc >> 8) as u8 ^ byte)]);
+            let slow = bytes[..len].iter().fold(0u16, |crc, &byte| {
+                (crc << 8) ^ CRC16[0][usize::from((crc >> 8) as u8 ^ byte)]
+            });
             assert_eq!(crc16(&bytes[..len]), slow, "{len} bytes");
         }
     }
@@ -317,8 +365,12 @@ mod tests {
     /// sixteen bits, is carried by the higher powers.
     #[test]
     fn the_crc_carries_past_sixteen_bits_of_length() {
-        let bytes: Vec<u8> = (0..200_003u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
-        let slow = bytes.iter().fold(0u16, |crc, &byte| (crc << 8) ^ CRC16[0][usize::from((crc >> 8) as u8 ^ byte)]);
+        let bytes: Vec<u8> = (0..200_003u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect();
+        let slow = bytes.iter().fold(0u16, |crc, &byte| {
+            (crc << 8) ^ CRC16[0][usize::from((crc >> 8) as u8 ^ byte)]
+        });
         assert_eq!(crc16(&bytes), slow);
     }
 
@@ -333,7 +385,22 @@ mod tests {
         w.zeros(70);
         w.put(1, 1);
         w.align();
-        assert_eq!(out, [0b1011_1110, 0b0010_1000, 0, 0, 0, 0, 0, 0, 0, 0, 0b0001_0000]);
+        assert_eq!(
+            out,
+            [
+                0b1011_1110,
+                0b0010_1000,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0b0001_0000
+            ]
+        );
     }
 
     /// Rice codes written four, three or two to a word by the parameter,
@@ -354,7 +421,18 @@ mod tests {
             seed ^= seed << 5;
             seed
         };
-        for k in [0u32, 3, 9, QUADS_TO, QUADS_TO + 1, 17, TRIPLES_TO, TRIPLES_TO + 1, 25, 30] {
+        for k in [
+            0u32,
+            3,
+            9,
+            QUADS_TO,
+            QUADS_TO + 1,
+            17,
+            TRIPLES_TO,
+            TRIPLES_TO + 1,
+            25,
+            30,
+        ] {
             let folded: Vec<u32> = (0..203)
                 .map(|i| {
                     let bits = k + match i % 50 {
@@ -390,7 +468,9 @@ mod tests {
     /// bits written one at a time.
     #[test]
     fn writes_across_the_word_boundary_hold() {
-        let values: Vec<(u64, u32)> = (1..200u64).map(|i| (i.wrapping_mul(0x9E37_79B9_7F4A_7C15), (i % 63 + 1) as u32)).collect();
+        let values: Vec<(u64, u32)> = (1..200u64)
+            .map(|i| (i.wrapping_mul(0x9E37_79B9_7F4A_7C15), (i % 63 + 1) as u32))
+            .collect();
         let mut fast = Vec::new();
         let mut w = BitWriter::new(&mut fast);
         for &(v, bits) in &values {

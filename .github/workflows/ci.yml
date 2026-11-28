@@ -20,10 +20,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-14, windows-2025]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest, windows-2025]
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - run: rustup update stable && rustup default stable && rustup component add clippy
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test

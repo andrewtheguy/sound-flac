@@ -125,7 +125,11 @@ impl Stream {
             && (1..=8).contains(&self.channels)
             && (4..=24).contains(&self.bits)
             && self.block >= 16;
-        if coded { Ok(()) } else { Err(Error::Unsupported(*self)) }
+        if coded {
+            Ok(())
+        } else {
+            Err(Error::Unsupported(*self))
+        }
     }
 
     /// The samples in a block: a frame of them for each channel.
@@ -144,8 +148,9 @@ impl Stream {
         info[2..4].copy_from_slice(&block);
         // Rate (20 bits), channels - 1 (3), bits per sample - 1 (5), total
         // samples (36, unknown).
-        let packed =
-            (u64::from(self.rate) << 44) | (u64::from(self.channels - 1) << 41) | (u64::from(self.bits - 1) << 36);
+        let packed = (u64::from(self.rate) << 44)
+            | (u64::from(self.channels - 1) << 41)
+            | (u64::from(self.bits - 1) << 36);
         info[10..18].copy_from_slice(&packed.to_be_bytes());
         Ok(info)
     }
@@ -266,14 +271,33 @@ impl Encoder {
         let (rate_code, rate_bytes) = stream.rate_code();
         // The sync code with fixed blocking, the codes, the channels apart
         // and the width, the frame number zero, then what the codes left.
-        let mut head = vec![0xFF, 0xF8, (block_code << 4) | rate_code, ((stream.channels - 1) << 4) | (stream.size_code() << 1), 0];
+        let mut head = vec![
+            0xFF,
+            0xF8,
+            (block_code << 4) | rate_code,
+            ((stream.channels - 1) << 4) | (stream.size_code() << 1),
+            0,
+        ];
         head.extend(block_bytes);
         head.extend(rate_bytes);
-        let candidates = if stream.channels == 2 { 4 } else { usize::from(stream.channels) };
+        let candidates = if stream.channels == 2 {
+            4
+        } else {
+            usize::from(stream.channels)
+        };
         let block = usize::from(stream.block);
         let precision = lpc::precision(u32::from(stream.bits), block);
-        let channels = (0..candidates).map(|_| Channel::new(block, precision)).collect();
-        Ok(Self { stream, head, channels, window: Window::new(block), pairing: 0, tick: 0 })
+        let channels = (0..candidates)
+            .map(|_| Channel::new(block, precision))
+            .collect();
+        Ok(Self {
+            stream,
+            head,
+            channels,
+            window: Window::new(block),
+            pairing: 0,
+            tick: 0,
+        })
     }
 
     /// The stream this encoder was made for.
@@ -287,7 +311,10 @@ impl Encoder {
     pub fn encode(&mut self, block: &[i32], out: &mut Vec<u8>) -> Result<(), Error> {
         let stream = self.stream;
         if block.len() != stream.samples() {
-            return Err(Error::Block { got: block.len(), want: stream.samples() });
+            return Err(Error::Block {
+                got: block.len(),
+                want: stream.samples(),
+            });
         }
         // A sample outside the width is found by the channels' preparing,
         // which folds the width the samples need in any case: a pass of
@@ -295,7 +322,9 @@ impl Encoder {
         let bps = u32::from(stream.bits);
         const PAIRS: [(usize, usize); 4] = [(0, 1), (0, 3), (1, 3), (2, 3)];
         let pairing = if stream.channels == 2 {
-            let [left, right, mid, side] = &mut self.channels[..] else { unreachable!("a stereo encoder has four candidates") };
+            let [left, right, mid, side] = &mut self.channels[..] else {
+                unreachable!("a stereo encoder has four candidates")
+            };
             let pairs = block.as_chunks::<2>().0;
             // Wrapping, since a sample outside the width has not been
             // refused yet; the mid and side of a block with one are not
@@ -309,7 +338,13 @@ impl Encoder {
             let [l0, r0] = pairs[0];
             let (m0, s0) = (l0.wrapping_add(r0) >> 1, l0.wrapping_sub(r0));
             let mut folds = [Fold::default(); 4];
-            for ((((&[l, r], le), ri), mi), si) in pairs.iter().zip(&mut left.signal).zip(&mut right.signal).zip(&mut mid.signal).zip(&mut side.signal) {
+            for ((((&[l, r], le), ri), mi), si) in pairs
+                .iter()
+                .zip(&mut left.signal)
+                .zip(&mut right.signal)
+                .zip(&mut mid.signal)
+                .zip(&mut side.signal)
+            {
                 let (m, s) = (l.wrapping_add(r) >> 1, l.wrapping_sub(r));
                 *le = l;
                 *ri = r;
@@ -393,20 +428,41 @@ impl Encoder {
                 // what any block has in it; each is of its channel with the
                 // wasted bits shifted out, so each is scaled back first.
                 let [left, right, mid, side] = &mut channels;
-                let wanted = [left.fit_wanted(), right.fit_wanted(), mid.fit_wanted(), side.fit_wanted()];
-                let autoc = |wanted: bool, channel: &mut Channel| if wanted { channel.autocorrelation(window) } else { None };
-                let (al, ar, as_) = (autoc(wanted[0], left), autoc(wanted[1], right), autoc(wanted[3], side));
+                let wanted = [
+                    left.fit_wanted(),
+                    right.fit_wanted(),
+                    mid.fit_wanted(),
+                    side.fit_wanted(),
+                ];
+                let autoc = |wanted: bool, channel: &mut Channel| {
+                    if wanted {
+                        channel.autocorrelation(window)
+                    } else {
+                        None
+                    }
+                };
+                let (al, ar, as_) = (
+                    autoc(wanted[0], left),
+                    autoc(wanted[1], right),
+                    autoc(wanted[3], side),
+                );
                 let scale = |channel: &Channel| 4f64.powi(channel.wasted() as i32);
                 let am = match (&al, &ar, &as_) {
                     _ if !wanted[2] => None,
                     (Some(l), Some(r), Some(s)) => {
                         let (sl, sr, ss, sm) = (scale(left), scale(right), scale(side), scale(mid));
-                        Some(std::array::from_fn(|i| (2.0 * (l[i] * sl + r[i] * sr) - s[i] * ss) * 0.25 / sm))
+                        Some(std::array::from_fn(|i| {
+                            (2.0 * (l[i] * sl + r[i] * sr) - s[i] * ss) * 0.25 / sm
+                        }))
                     }
                     _ => mid.autocorrelation(window),
                 };
                 let mut estimates = [0.0; 4];
-                for ((channel, autoc), estimate) in channels.iter_mut().zip([al, ar, am, as_]).zip(&mut estimates) {
+                for ((channel, autoc), estimate) in channels
+                    .iter_mut()
+                    .zip([al, ar, am, as_])
+                    .zip(&mut estimates)
+                {
                     *estimate = channel.weigh(autoc.as_ref());
                 }
                 // Where the estimates set one pair under every other by
@@ -429,7 +485,10 @@ impl Encoder {
                 // every block, on the mixes a quarter to a third.
                 let guessed = PAIRS.map(|(a, b)| estimates[a] + estimates[b]);
                 let best = least(&guessed);
-                let second = (0..PAIRS.len()).filter(|&i| i != best).map(|i| guessed[i]).fold(f64::INFINITY, f64::min);
+                let second = (0..PAIRS.len())
+                    .filter(|&i| i != best)
+                    .map(|i| guessed[i])
+                    .fold(f64::INFINITY, f64::min);
                 let best = if second - guessed[best] >= PAIR * f64::from(stream.block) {
                     best
                 } else {
@@ -448,7 +507,10 @@ impl Encoder {
             // and right go instead, weighed by the most the pair can take,
             // its bits as estimated and half a bit a sample over them.
             let (a, b) = PAIRS[best];
-            if best != 0 && channels[a].at_most() + channels[b].at_most() > channels[0].verbatim() + channels[1].verbatim() {
+            if best != 0
+                && channels[a].at_most() + channels[b].at_most()
+                    > channels[0].verbatim() + channels[1].verbatim()
+            {
                 for i in [0, 1] {
                     channels[i].finish();
                 }
@@ -462,7 +524,11 @@ impl Encoder {
             // to choose, so its bits need only be its own.
             let channels = usize::from(stream.channels);
             for (c, channel) in self.channels.iter_mut().enumerate() {
-                for (s, &sample) in channel.signal.iter_mut().zip(block[c..].iter().step_by(channels)) {
+                for (s, &sample) in channel
+                    .signal
+                    .iter_mut()
+                    .zip(block[c..].iter().step_by(channels))
+                {
                     *s = sample;
                 }
                 // Folded in a pass of its own: folded in the strided copy
@@ -524,7 +590,10 @@ fn least<T: PartialOrd>(costs: &[T; PAIRINGS.len()]) -> usize {
 /// The error for a block with a sample outside `bits`, naming the first.
 fn outside(block: &[i32], bits: u8) -> Error {
     let held = -(1i32 << (bits - 1))..(1i32 << (bits - 1));
-    let value = *block.iter().find(|s| !held.contains(s)).expect("a channel found one");
+    let value = *block
+        .iter()
+        .find(|s| !held.contains(s))
+        .expect("a channel found one");
     Error::Sample { value, bits }
 }
 
@@ -532,7 +601,12 @@ fn outside(block: &[i32], bits: u8) -> Error {
 mod tests {
     use super::*;
 
-    const STEREO: Stream = Stream { rate: 48_000, channels: 2, bits: 16, block: 960 };
+    const STEREO: Stream = Stream {
+        rate: 48_000,
+        channels: 2,
+        bits: 16,
+        block: 960,
+    };
 
     /// A tone with noise on it, interleaved: every sample of it uses the full
     /// range of the stream's width.
@@ -586,25 +660,41 @@ mod tests {
     /// this crate, behind the header [`Stream::streaminfo`] builds.
     fn symphonia(stream: Stream, frames: &[Vec<u8>]) -> Vec<i32> {
         use symphonia_core::codecs::audio::well_known::CODEC_ID_FLAC;
-        use symphonia_core::codecs::audio::{AudioCodecParameters, AudioDecoder as _, AudioDecoderOptions};
+        use symphonia_core::codecs::audio::{
+            AudioCodecParameters, AudioDecoder as _, AudioDecoderOptions,
+        };
         use symphonia_core::packet::Packet;
         use symphonia_core::units::{Duration, Timestamp};
 
         let mut params = AudioCodecParameters::new();
-        params.for_codec(CODEC_ID_FLAC).with_extra_data(Box::new(stream.streaminfo().unwrap()));
+        params
+            .for_codec(CODEC_ID_FLAC)
+            .with_extra_data(Box::new(stream.streaminfo().unwrap()));
         let mut decoder =
-            symphonia_bundle_flac::FlacDecoder::try_new(&params, &AudioDecoderOptions::default()).unwrap();
+            symphonia_bundle_flac::FlacDecoder::try_new(&params, &AudioDecoderOptions::default())
+                .unwrap();
         let mut out = Vec::new();
         let mut samples = Vec::<i32>::new();
         for frame in frames {
-            let packet =
-                Packet::new(0, Timestamp::new(0), Duration::new(u64::from(stream.block)), frame.clone());
+            let packet = Packet::new(
+                0,
+                Timestamp::new(0),
+                Duration::new(u64::from(stream.block)),
+                frame.clone(),
+            );
             let decoded = decoder.decode(&packet).unwrap();
             assert_eq!(decoded.frames(), usize::from(stream.block));
-            assert_eq!(decoded.spec().channels().count(), usize::from(stream.channels));
+            assert_eq!(
+                decoded.spec().channels().count(),
+                usize::from(stream.channels)
+            );
             decoded.copy_to_vec_interleaved(&mut samples);
             // symphonia scales to 32 bits; back down to the stream's width.
-            out.extend(samples.iter().map(|sample| sample >> (32 - u32::from(stream.bits))));
+            out.extend(
+                samples
+                    .iter()
+                    .map(|sample| sample >> (32 - u32::from(stream.bits))),
+            );
         }
         out
     }
@@ -613,7 +703,10 @@ mod tests {
     fn round_trips(stream: Stream, samples: &[i32]) -> Vec<Vec<u8>> {
         let frames = encode(stream, samples);
         assert_eq!(frames.len(), samples.len() / stream.samples(), "{stream:?}");
-        assert!(symphonia(stream, &frames) == samples, "{stream:?} did not survive symphonia");
+        assert!(
+            symphonia(stream, &frames) == samples,
+            "{stream:?} did not survive symphonia"
+        );
         frames
     }
 
@@ -634,13 +727,25 @@ mod tests {
     #[test]
     fn a_stream_the_encoder_does_not_code_is_refused() {
         for stream in [
-            Stream { channels: 0, ..STEREO },
-            Stream { channels: 9, ..STEREO },
+            Stream {
+                channels: 0,
+                ..STEREO
+            },
+            Stream {
+                channels: 9,
+                ..STEREO
+            },
             Stream { rate: 0, ..STEREO },
-            Stream { rate: 655_351, ..STEREO },
+            Stream {
+                rate: 655_351,
+                ..STEREO
+            },
             Stream { bits: 3, ..STEREO },
             Stream { bits: 25, ..STEREO },
-            Stream { block: 15, ..STEREO },
+            Stream {
+                block: 15,
+                ..STEREO
+            },
         ] {
             assert!(matches!(stream.streaminfo(), Err(Error::Unsupported(s)) if s == stream));
             assert!(matches!(Encoder::new(stream), Err(Error::Unsupported(s)) if s == stream));
@@ -656,8 +761,15 @@ mod tests {
     fn the_encoder_round_trips_bit_for_bit() {
         for bits in [4, 8, 9, 12, 16, 20, 24] {
             for channels in [1, 2] {
-                for rate in [8_000, 11_025, 44_000, 44_100, 48_000, 70_000, 70_001, 96_000] {
-                    let stream = Stream { rate, channels, bits, block: (rate / 50) as u16 };
+                for rate in [
+                    8_000, 11_025, 44_000, 44_100, 48_000, 70_000, 70_001, 96_000,
+                ] {
+                    let stream = Stream {
+                        rate,
+                        channels,
+                        bits,
+                        block: (rate / 50) as u16,
+                    };
                     round_trips(stream, &signal(stream, 4));
                     round_trips(stream, &tone(stream, 2));
                 }
@@ -672,18 +784,51 @@ mod tests {
     #[test]
     fn the_limits_and_the_odd_shapes_are_coded() {
         let mut streams = vec![
-            Stream { block: 16, ..STEREO },
-            Stream { block: 17, ..STEREO },
-            Stream { block: 65_535, ..STEREO },
-            Stream { block: 997, ..STEREO },
-            Stream { block: 1000, ..STEREO },
-            Stream { rate: 1, block: 16, ..STEREO },
-            Stream { rate: 655_350, ..STEREO },
-            Stream { rate: 255_000, ..STEREO },
-            Stream { rate: 256_000, ..STEREO },
+            Stream {
+                block: 16,
+                ..STEREO
+            },
+            Stream {
+                block: 17,
+                ..STEREO
+            },
+            Stream {
+                block: 65_535,
+                ..STEREO
+            },
+            Stream {
+                block: 997,
+                ..STEREO
+            },
+            Stream {
+                block: 1000,
+                ..STEREO
+            },
+            Stream {
+                rate: 1,
+                block: 16,
+                ..STEREO
+            },
+            Stream {
+                rate: 655_350,
+                ..STEREO
+            },
+            Stream {
+                rate: 255_000,
+                ..STEREO
+            },
+            Stream {
+                rate: 256_000,
+                ..STEREO
+            },
         ];
         streams.extend((1..=8).map(|channels| Stream { channels, ..STEREO }));
-        streams.extend([192, 256, 576, 1152, 2304, 4608, 512, 1024, 2048, 4096, 8192, 16384, 32768].map(|block| Stream { block, ..STEREO }));
+        streams.extend(
+            [
+                192, 256, 576, 1152, 2304, 4608, 512, 1024, 2048, 4096, 8192, 16384, 32768,
+            ]
+            .map(|block| Stream { block, ..STEREO }),
+        );
         for stream in streams {
             round_trips(stream, &signal(stream, 2));
             round_trips(stream, &tone(stream, 1));
@@ -699,17 +844,35 @@ mod tests {
         let frames = encode(STEREO, &signal(STEREO, 2));
         assert_eq!(frames.len(), 2);
         for frame in &frames {
-            assert_eq!(&frame[..2], &[0xFF, 0xF8], "the sync code, and fixed blocking");
-            assert_eq!(frame[2], 0x7A, "a block size of 16 bits follows the number, at 48 kHz");
-            assert!(matches!(frame[3] >> 4, 0x1 | 0x8..=0xA), "two channels, however they are paired");
+            assert_eq!(
+                &frame[..2],
+                &[0xFF, 0xF8],
+                "the sync code, and fixed blocking"
+            );
+            assert_eq!(
+                frame[2], 0x7A,
+                "a block size of 16 bits follows the number, at 48 kHz"
+            );
+            assert!(
+                matches!(frame[3] >> 4, 0x1 | 0x8..=0xA),
+                "two channels, however they are paired"
+            );
             assert_eq!(frame[3] & 0x0F, 0x08, "16 bits a sample");
             assert_eq!(frame[4], 0, "numbered zero");
             assert_eq!(&frame[5..7], &959u16.to_be_bytes(), "960 frames, less one");
             assert_eq!(frame[7], crc8(&frame[..7]), "the header's CRC");
             let body = frame.len() - 2;
-            assert_eq!(&frame[body..], &crc16(&frame[..body]).to_be_bytes(), "the frame's CRC");
+            assert_eq!(
+                &frame[body..],
+                &crc16(&frame[..body]).to_be_bytes(),
+                "the frame's CRC"
+            );
         }
-        let small = Stream { block: 200, rate: 44_000, ..STEREO };
+        let small = Stream {
+            block: 200,
+            rate: 44_000,
+            ..STEREO
+        };
         let frame = encode(small, &signal(small, 1)).remove(0);
         assert_eq!(frame[2], 0x6C, "a block size of 8 bits, and a rate in kHz");
         assert_eq!(frame[5], 199);
@@ -737,8 +900,15 @@ mod tests {
     fn a_tone_is_compressed() {
         let frames = round_trips(STEREO, &tone(STEREO, 1));
         let pcm = STEREO.samples() * 2;
-        assert!(frames[0].len() < pcm / 3, "{} of {pcm} bytes", frames[0].len());
-        assert!(matches!(frames[0][3] >> 4, 0x8 | 0x9), "a channel and the side, which is the left's quarter");
+        assert!(
+            frames[0].len() < pcm / 3,
+            "{} of {pcm} bytes",
+            frames[0].len()
+        );
+        assert!(
+            matches!(frames[0][3] >> 4, 0x8 | 0x9),
+            "a channel and the side, which is the left's quarter"
+        );
     }
 
     /// Bits every sample has zero at the bottom are shifted out: 8-bit content
@@ -751,7 +921,12 @@ mod tests {
         let wide_frame = round_trips(STEREO, &widened).remove(0);
         let narrow_frame = round_trips(narrow, &eight).remove(0);
         // The wide stream fits coefficients of more bits, a few bytes a frame.
-        assert!(wide_frame.len() <= narrow_frame.len() + 32, "{} against {}", wide_frame.len(), narrow_frame.len());
+        assert!(
+            wide_frame.len() <= narrow_frame.len() + 32,
+            "{} against {}",
+            wide_frame.len(),
+            narrow_frame.len()
+        );
     }
 
     /// Silence, the state a desktop is in most of the time, is a few bytes a
@@ -780,7 +955,11 @@ mod tests {
             })
             .collect();
         let frames = round_trips(STEREO, &noise);
-        assert!(frames[0].len() <= STEREO.samples() * 2 + 16, "{} bytes", frames[0].len());
+        assert!(
+            frames[0].len() <= STEREO.samples() * 2 + 16,
+            "{} bytes",
+            frames[0].len()
+        );
     }
 
     #[test]
@@ -788,8 +967,17 @@ mod tests {
         let mut encoder = Encoder::new(STEREO).unwrap();
         let mut out = Vec::new();
         let short = vec![0; STEREO.samples() - 2];
-        assert!(matches!(encoder.encode(&short, &mut out), Err(Error::Block { got: 1918, want: 1920 })));
-        assert!(matches!(encoder.encode(&[], &mut out), Err(Error::Block { got: 0, want: 1920 })));
+        assert!(matches!(
+            encoder.encode(&short, &mut out),
+            Err(Error::Block {
+                got: 1918,
+                want: 1920
+            })
+        ));
+        assert!(matches!(
+            encoder.encode(&[], &mut out),
+            Err(Error::Block { got: 0, want: 1920 })
+        ));
         assert!(out.is_empty());
     }
 
@@ -801,9 +989,21 @@ mod tests {
         let mut out = vec![7];
         let mut block = signal(STEREO, 1);
         block[100] = 32_768;
-        assert!(matches!(encoder.encode(&block, &mut out), Err(Error::Sample { value: 32_768, bits: 16 })));
+        assert!(matches!(
+            encoder.encode(&block, &mut out),
+            Err(Error::Sample {
+                value: 32_768,
+                bits: 16
+            })
+        ));
         block[100] = -32_769;
-        assert!(matches!(encoder.encode(&block, &mut out), Err(Error::Sample { value: -32_769, bits: 16 })));
+        assert!(matches!(
+            encoder.encode(&block, &mut out),
+            Err(Error::Sample {
+                value: -32_769,
+                bits: 16
+            })
+        ));
         assert_eq!(out, [7]);
         block[100] = -32_768;
         block[101] = 32_767;
@@ -811,5 +1011,3 @@ mod tests {
         assert!(symphonia(STEREO, &[out[1..].to_vec()]) == block);
     }
 }
-
-

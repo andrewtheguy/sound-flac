@@ -363,7 +363,11 @@ impl Channel {
     pub fn prepare(&mut self, bps: u32, fold: Fold) -> bool {
         let n = self.signal.len();
         let first = self.signal[0];
-        let Fold { all, differ, magnitude } = fold;
+        let Fold {
+            all,
+            differ,
+            magnitude,
+        } = fold;
         // A sample's two's complement is the bits of its magnitude, less
         // one for a negative, which the fold has, and a sign bit.
         if 33 - magnitude.leading_zeros() > bps {
@@ -429,7 +433,8 @@ impl Channel {
     /// The autocorrelation of the channel analysed, through `window`, for
     /// its fit; none where there is nothing to fit.
     pub fn autocorrelation(&mut self, window: &Window) -> Option<Autocorrelation> {
-        self.predictable.then(|| lpc::autocorrelation(&self.signal, self.width, window, &mut self.windowed))
+        self.predictable
+            .then(|| lpc::autocorrelation(&self.signal, self.width, window, &mut self.windowed))
     }
 
     /// Weigh the channel prepared for the choice of a pair, from `autoc`,
@@ -454,7 +459,11 @@ impl Channel {
             return self.coarse as f64;
         };
         let estimate = self.estimate_from(autoc);
-        let bits = self.header() as f64 + estimate.fit.as_ref().map_or(estimate.fixed, |fit| fit.bits().min(estimate.fixed));
+        let bits = self.header() as f64
+            + estimate
+                .fit
+                .as_ref()
+                .map_or(estimate.fixed, |fit| fit.bits().min(estimate.fixed));
         self.weighed = Some(estimate);
         bits
     }
@@ -534,7 +543,11 @@ impl Channel {
                 fixed_residual(&self.signal, 2, &mut second[..n - 2]);
                 fixed_residual(&second[..n - 2], 2, &mut fourth[..n - 4])
             }
-            _ => fixed_residual(&self.signal, order, &mut self.scratch[order - 1][..n - order]),
+            _ => fixed_residual(
+                &self.signal,
+                order,
+                &mut self.scratch[order - 1][..n - order],
+            ),
         };
         let (k, rice) = best_param(sum, (n - order) as u64);
         let param = if k > MAX_PARAM_4 { 5 } else { 4 };
@@ -619,12 +632,22 @@ impl Channel {
     /// rule's state are brought to it.
     fn estimate_from(&mut self, autoc: &Autocorrelation) -> Estimate {
         let n = self.signal.len();
-        let estimate = lpc::estimate(autoc, n, lpc::MAX_ORDER.min(n / 8), self.bps, self.precision, None);
+        let estimate = lpc::estimate(
+            autoc,
+            n,
+            lpc::MAX_ORDER.min(n / 8),
+            self.bps,
+            self.precision,
+            None,
+        );
         self.fixed_order = estimate.fixed_order;
         // Declined for the skip's purposes where it is not estimated to win:
         // on noise the fit is within the margin above the fixed predictor,
         // tried, and loses, every block.
-        self.fit_declined = estimate.fit.as_ref().is_none_or(|fit| fit.bits() >= estimate.fixed);
+        self.fit_declined = estimate
+            .fit
+            .as_ref()
+            .is_none_or(|fit| fit.bits() >= estimate.fixed);
         self.skipped = 0;
         if let Some(fit) = &estimate.fit {
             self.est_fit = fit.bits();
@@ -664,7 +687,9 @@ impl Channel {
     /// running and has been coded alone fewer than [`SKIPS`] blocks since.
     fn fit_clear(&self, fit: &Candidate, fixed: f64) -> bool {
         let samples = self.signal.len() as f64;
-        self.correction.is_some_and(|c| fit.bits() + (c + ALONE) * samples < fixed) || (self.won >= WINS && self.fit_alone < SKIPS)
+        self.correction
+            .is_some_and(|c| fit.bits() + (c + ALONE) * samples < fixed)
+            || (self.won >= WINS && self.fit_alone < SKIPS)
     }
 
     /// The fit coded alone as the trial, at `bits`, `over` its estimate a
@@ -686,10 +711,19 @@ impl Channel {
         let samples = self.signal.len() as f64;
         let over = (bits as f64 - self.est_fit) / samples;
         self.fit_over = over;
-        self.correction = Some((over - (self.best.bits as f64 - self.est_fixed) / samples).max(0.0));
+        self.correction =
+            Some((over - (self.best.bits as f64 - self.est_fixed) / samples).max(0.0));
         let fit_less = self.best.bits as f64 - bits as f64;
-        self.lost = if -fit_less >= LOSS * samples { self.lost.saturating_add(1) } else { 0 };
-        self.won = if fit_less >= WIN * samples { self.won.saturating_add(1) } else { 0 };
+        self.lost = if -fit_less >= LOSS * samples {
+            self.lost.saturating_add(1)
+        } else {
+            0
+        };
+        self.won = if fit_less >= WIN * samples {
+            self.won.saturating_add(1)
+        } else {
+            0
+        };
         self.fit_alone = 0;
         if bits < self.best.bits {
             std::mem::swap(&mut self.best, &mut self.trial);
@@ -707,7 +741,9 @@ impl Channel {
         if !self.predictable {
             return false;
         }
-        if ((self.fixed_order == 0 && self.fit_declined) || self.lost >= LOSSES) && self.skipped < SKIPS {
+        if ((self.fixed_order == 0 && self.fit_declined) || self.lost >= LOSSES)
+            && self.skipped < SKIPS
+        {
             self.skipped += 1;
             return false;
         }
@@ -723,7 +759,6 @@ impl Channel {
     pub fn constant(&self) -> bool {
         matches!(self.best.kind, Kind::Constant(_))
     }
-
 
     /// The channel analysed is coded as it stands.
     pub fn code(&mut self) {
@@ -751,17 +786,33 @@ impl Channel {
     /// residual would not fit a sample. [`Self::search_fit`] finishes it.
     fn count_fit(&mut self, fit: &Candidate) -> Option<u64> {
         let predictor = fit.predictor();
-        if !lpc::residual(&self.signal, &predictor, self.width, &mut self.halves, &mut self.trial.residual) {
+        if !lpc::residual(
+            &self.signal,
+            &predictor,
+            self.width,
+            &mut self.halves,
+            &mut self.trial.residual,
+        ) {
             return None;
         }
         // A folded value is at most twice the residual, which is at most
         // the sample and the prediction, each of the width: the sample
         // once, the prediction the coefficients' magnitudes over the
         // shift, rounded up, and one.
-        let coefs: u64 = predictor.coefs[..predictor.order].iter().map(|&c| u64::from(c.unsigned_abs())).sum();
+        let coefs: u64 = predictor.coefs[..predictor.order]
+            .iter()
+            .map(|&c| u64::from(c.unsigned_abs()))
+            .sum();
         let most = (((coefs >> predictor.shift) + 2) << self.width) + 2;
         let n = self.signal.len();
-        let total = fold(&self.trial.residual, predictor.order, n, most, &mut self.trial.folded, &mut self.sums);
+        let total = fold(
+            &self.trial.residual,
+            predictor.order,
+            n,
+            most,
+            &mut self.trial.folded,
+            &mut self.sums,
+        );
         let order = predictor.order as u64;
         let (k, rice) = best_param(total, n as u64 - order);
         let param = if k > MAX_PARAM_4 { 5 } else { 4 };
@@ -772,7 +823,14 @@ impl Channel {
     /// partitions that cost least: the trial is `fit` coded, and its bits.
     fn search_fit(&mut self, fit: &Candidate) -> u64 {
         let predictor = fit.predictor();
-        let bits = self.fit_header(&predictor) + search(&mut self.trial, self.signal.len(), predictor.order, &mut self.sums, &mut self.params);
+        let bits = self.fit_header(&predictor)
+            + search(
+                &mut self.trial,
+                self.signal.len(),
+                predictor.order,
+                &mut self.sums,
+                &mut self.params,
+            );
         self.trial.kind = Kind::Lpc(predictor);
         self.trial.bits = bits;
         bits
@@ -791,13 +849,26 @@ impl Channel {
     fn fixed(&mut self) {
         let n = self.signal.len();
         let order = self.fixed_order;
-        let residual = if order == 0 { &self.signal[..] } else { &self.scratch[order - 1][..n - order] };
+        let residual = if order == 0 {
+            &self.signal[..]
+        } else {
+            &self.scratch[order - 1][..n - order]
+        };
         // A folded value is at most twice the residual, which is at most
         // the sample's width and the order's binomial taps, two to the
         // order in all.
         let most = 1u64 << (self.width + order as u32);
         let header = self.header() + (order as u64) * u64::from(self.bps);
-        let bits = header + partition(residual, order, n, most, &mut self.best, &mut self.sums, &mut self.params);
+        let bits = header
+            + partition(
+                residual,
+                order,
+                n,
+                most,
+                &mut self.best,
+                &mut self.sums,
+                &mut self.params,
+            );
         if bits < self.best.bits {
             self.best.kind = Kind::Fixed { order };
             self.best.bits = bits;
@@ -875,7 +946,15 @@ impl Channel {
 /// `residual`, the `order` samples of a block of `n` short, and return the
 /// bits the residual coding takes, as [`search`] returns them; `most` is
 /// as [`fold`] takes it.
-fn partition(residual: &[i32], order: usize, n: usize, most: u64, coding: &mut Coding, sums: &mut [u64], params: &mut [u8]) -> u64 {
+fn partition(
+    residual: &[i32],
+    order: usize,
+    n: usize,
+    most: u64,
+    coding: &mut Coding,
+    sums: &mut [u64],
+    params: &mut [u8],
+) -> u64 {
     fold(residual, order, n, most, &mut coding.folded, sums);
     search(coding, n, order, sums, params)
 }
@@ -884,7 +963,9 @@ fn partition(residual: &[i32], order: usize, n: usize, most: u64, coding: &mut C
 /// warm-up samples: as many partitions as the block's factors of two and
 /// [`MIN_PARTITION`] allow, to [`MAX_PARTITION_ORDER`].
 fn finest(n: usize, order: usize) -> u32 {
-    MAX_PARTITION_ORDER.min(n.trailing_zeros()).min((n / (order + 1).max(MIN_PARTITION)).ilog2())
+    MAX_PARTITION_ORDER
+        .min(n.trailing_zeros())
+        .min((n / (order + 1).max(MIN_PARTITION)).ilog2())
 }
 
 /// Fold `residual`, the `order` samples of a block of `n` short, to
@@ -900,7 +981,14 @@ fn finest(n: usize, order: usize) -> u32 {
 /// against 0.21; the 64-bit lanes 0.26, 0.51 and 0.15. The lanes chosen
 /// on the values' own bits, or-folded as they are folded, took 0.25 over
 /// 960; the bound in hand costs nothing.
-fn fold(residual: &[i32], order: usize, n: usize, most: u64, folded: &mut Vec<u32>, sums: &mut [u64]) -> u64 {
+fn fold(
+    residual: &[i32],
+    order: usize,
+    n: usize,
+    most: u64,
+    folded: &mut Vec<u32>,
+    sums: &mut [u64],
+) -> u64 {
     // Sized first and written through slices, which the compiler
     // vectorises where it leaves `extend` scalar.
     folded.resize(residual.len(), 0);
@@ -941,7 +1029,13 @@ impl Lane for u64 {
 /// [`fold`] in lanes of `L`, a partition of `size` into each of `sums`, the
 /// first `order` short.
 #[inline]
-fn fold_parts<L: Lane>(residual: &[i32], order: usize, size: usize, folded: &mut [u32], sums: &mut [u64]) -> u64 {
+fn fold_parts<L: Lane>(
+    residual: &[i32],
+    order: usize,
+    size: usize,
+    folded: &mut [u32],
+    sums: &mut [u64],
+) -> u64 {
     for (i, s) in sums.iter_mut().enumerate() {
         let start = if i == 0 { 0 } else { i * size - order };
         let end = (i + 1) * size - order;
@@ -998,7 +1092,13 @@ fn search(coding: &mut Coding, n: usize, order: usize, sums: &mut [u64], params:
     let parts = 1usize << finest;
     // The sums of partitioning `p` start at `at(p)`: the finest's where the
     // fold wrote them, each coarser one's after the one before.
-    let at = |p: u32| if p == finest { 0 } else { 2 * parts - (2usize << p) };
+    let at = |p: u32| {
+        if p == finest {
+            0
+        } else {
+            2 * parts - (2usize << p)
+        }
+    };
     for p in (0..finest).rev() {
         let (from, to) = (at(p + 1), at(p));
         for i in 0..1usize << p {
@@ -1059,7 +1159,11 @@ fn abs_sum(values: &[i32]) -> u64 {
         }
         total += lanes.iter().map(|&lane| u64::from(lane)).sum::<u64>();
     }
-    total + rest.iter().map(|&v| u64::from(v.unsigned_abs())).sum::<u64>()
+    total
+        + rest
+            .iter()
+            .map(|&v| u64::from(v.unsigned_abs()))
+            .sum::<u64>()
 }
 
 /// The fixed predictor order whose residual is smallest in all, judged over
@@ -1088,7 +1192,11 @@ fn best_order(signal: &[i32], scratch: &mut [Vec<i32>; MAX_FIXED_ORDER]) -> usiz
         let whole = difference(before, this);
         // The sum is of the whole residual; the few samples before the
         // highest order's start come off it.
-        let sum = whole - this[..MAX_FIXED_ORDER - order].iter().map(|&v| u64::from(v.unsigned_abs())).sum::<u64>();
+        let sum = whole
+            - this[..MAX_FIXED_ORDER - order]
+                .iter()
+                .map(|&v| u64::from(v.unsigned_abs()))
+                .sum::<u64>();
         if sum >= least {
             break;
         }
@@ -1111,7 +1219,12 @@ fn difference(values: &[i32], out: &mut [i32]) -> u64 {
     for (k, block) in blocks.iter_mut().enumerate() {
         let from = &values[k * 64..k * 64 + 65];
         let mut lanes = [0u32; 8];
-        for (eight, w) in block.as_chunks_mut::<8>().0.iter_mut().zip(from.windows(9).step_by(8)) {
+        for (eight, w) in block
+            .as_chunks_mut::<8>()
+            .0
+            .iter_mut()
+            .zip(from.windows(9).step_by(8))
+        {
             for (j, (o, lane)) in eight.iter_mut().zip(lanes.iter_mut()).enumerate() {
                 let d = w[j + 1].wrapping_sub(w[j]);
                 *o = d;
@@ -1121,7 +1234,11 @@ fn difference(values: &[i32], out: &mut [i32]) -> u64 {
         total += lanes.iter().map(|&lane| u64::from(lane)).sum::<u64>();
     }
     let done = n - rest.len();
-    for ((o, &after), &before) in rest.iter_mut().zip(&values[done + 1..]).zip(&values[done..]) {
+    for ((o, &after), &before) in rest
+        .iter_mut()
+        .zip(&values[done + 1..])
+        .zip(&values[done..])
+    {
         let d = after.wrapping_sub(before);
         *o = d;
         total += u64::from(d.unsigned_abs());
@@ -1167,7 +1284,10 @@ fn fixed_pass<const ORDER: usize>(signal: &[i32], out: &mut [i32]) -> u64 {
         match ORDER {
             1 => w[1].wrapping_sub(w[0]),
             2 => w[2].wrapping_sub(w[1].wrapping_mul(2)).wrapping_add(w[0]),
-            _ => w[3].wrapping_sub(w[2].wrapping_mul(3)).wrapping_add(w[1].wrapping_mul(3)).wrapping_sub(w[0]),
+            _ => w[3]
+                .wrapping_sub(w[2].wrapping_mul(3))
+                .wrapping_add(w[1].wrapping_mul(3))
+                .wrapping_sub(w[0]),
         }
     };
     let n = out.len();
@@ -1176,7 +1296,12 @@ fn fixed_pass<const ORDER: usize>(signal: &[i32], out: &mut [i32]) -> u64 {
     for (k, block) in blocks.iter_mut().enumerate() {
         let from = &signal[k * 32..k * 32 + 32 + ORDER];
         let mut lanes = [0u32; 8];
-        for (eight, w) in block.as_chunks_mut::<8>().0.iter_mut().zip(from.windows(8 + ORDER).step_by(8)) {
+        for (eight, w) in block
+            .as_chunks_mut::<8>()
+            .0
+            .iter_mut()
+            .zip(from.windows(8 + ORDER).step_by(8))
+        {
             for (j, (o, lane)) in eight.iter_mut().zip(lanes.iter_mut()).enumerate() {
                 let r = residual(&w[j..j + ORDER + 1]);
                 *o = r;
@@ -1230,7 +1355,11 @@ fn best_param(sum: u64, count: u64) -> (u32, u64) {
     if near == 0 {
         // A mean under two: parameter 0 or 1.
         let (w0, w1) = (count + sum + half, 2 * count + (sum >> 1) + (count >> 2));
-        return if w1 < w0 { (1, w1 - half) } else { (0, count + sum) };
+        return if w1 < w0 {
+            (1, w1 - half)
+        } else {
+            (0, count + sum)
+        };
     }
     // The quotient one step down, this one and the one up; the count's
     // share at each, `count >> (k + 1)`; and the weights, the plain cost
@@ -1242,8 +1371,16 @@ fn best_param(sum: u64, count: u64) -> (u32, u64) {
     let m = count * u64::from(near);
     let w_down = m + q_down + share_down;
     let w = m + count + q + (share_down >> 1);
-    let w_up = if near < MAX_PARAM_5 { m + 2 * count + (q >> 1) + (share_down >> 2) } else { u64::MAX };
-    let (k, w) = if w_down < w { (near - 1, w_down) } else { (near, w) };
+    let w_up = if near < MAX_PARAM_5 {
+        m + 2 * count + (q >> 1) + (share_down >> 2)
+    } else {
+        u64::MAX
+    };
+    let (k, w) = if w_down < w {
+        (near - 1, w_down)
+    } else {
+        (near, w)
+    };
     let (k, w) = if w_up < w { (near + 1, w_up) } else { (k, w) };
     (k, w - half)
 }
@@ -1264,11 +1401,19 @@ mod tests {
     fn the_order_with_the_smallest_residual_is_chosen() {
         let mut scratch: [Vec<i32>; MAX_FIXED_ORDER] = std::array::from_fn(|_| vec![0; 64]);
         let ramp: Vec<i32> = (0..64).collect();
-        assert_eq!(best_order(&ramp, &mut scratch), 2, "a ramp has a zero second difference");
+        assert_eq!(
+            best_order(&ramp, &mut scratch),
+            2,
+            "a ramp has a zero second difference"
+        );
         let parabola: Vec<i32> = (0..64).map(|i| i * i).collect();
         assert_eq!(best_order(&parabola, &mut scratch), 3);
         let noise: Vec<i32> = (0..64).map(|i| ((i * 7919) % 201) - 100).collect();
-        assert_eq!(best_order(&noise, &mut scratch), 0, "noise is left as it is");
+        assert_eq!(
+            best_order(&noise, &mut scratch),
+            0,
+            "noise is left as it is"
+        );
     }
 
     /// Each order's residual is left where the order search put it: what
@@ -1277,7 +1422,11 @@ mod tests {
     fn a_residual_is_what_the_predictor_misses() {
         let mut scratch: [Vec<i32>; MAX_FIXED_ORDER] = std::array::from_fn(|_| vec![0; 8]);
         let squares = [1, 4, 9, 16, 25, 36, 49, 64];
-        assert_eq!(best_order(&squares, &mut scratch), 3, "a parabola has a zero third difference");
+        assert_eq!(
+            best_order(&squares, &mut scratch),
+            3,
+            "a parabola has a zero third difference"
+        );
         assert_eq!(scratch[0][..7], [3, 5, 7, 9, 11, 13, 15]);
         assert_eq!(scratch[1][..6], [2, 2, 2, 2, 2, 2]);
         assert_eq!(scratch[2][..5], [0, 0, 0, 0, 0]);
@@ -1314,7 +1463,10 @@ mod tests {
                 let sum = (seed % (count * 3 + 1)) << e;
                 let (k, less) = best_param(sum, count);
                 assert_eq!(less, corrected(sum, count, k));
-                let least = (0..=MAX_PARAM_5).map(|k| corrected(sum, count, k)).min().unwrap();
+                let least = (0..=MAX_PARAM_5)
+                    .map(|k| corrected(sum, count, k))
+                    .min()
+                    .unwrap();
                 assert_eq!(less, least, "sum {sum} count {count}: parameter {k}");
             }
         }
@@ -1322,19 +1474,35 @@ mod tests {
         // all a multiple of eight: the plain estimate is over the real bits
         // of each at every parameter, and the corrected one is within a part
         // in a thousand of the evenly spread values' real bits.
-        let real = |values: &[u32], k: u32| values.iter().map(|&u| u64::from(u >> k) + 1 + u64::from(k)).sum::<u64>();
-        let spread: Vec<u32> = (0..960u32).map(|i| i.wrapping_mul(2_654_435_761).wrapping_mul(i | 1) >> 20).collect();
+        let real = |values: &[u32], k: u32| {
+            values
+                .iter()
+                .map(|&u| u64::from(u >> k) + 1 + u64::from(k))
+                .sum::<u64>()
+        };
+        let spread: Vec<u32> = (0..960u32)
+            .map(|i| i.wrapping_mul(2_654_435_761).wrapping_mul(i | 1) >> 20)
+            .collect();
         for shift in [0, 1, 3] {
             let values: Vec<u32> = spread.iter().map(|&u| (u >> shift) << shift).collect();
             let sum = values.iter().map(|&u| u64::from(u)).sum::<u64>();
             for k in 0..=14 {
-                assert!(cost(sum, 960, k) >= real(&values, k), "shift {shift} parameter {k}");
+                assert!(
+                    cost(sum, 960, k) >= real(&values, k),
+                    "shift {shift} parameter {k}"
+                );
             }
             let (k, less) = best_param(sum, 960);
             let bits = real(&values, k);
-            assert!(bits <= less + 480, "shift {shift}: real {bits} over the corrected {less} by more than half a bit a sample");
+            assert!(
+                bits <= less + 480,
+                "shift {shift}: real {bits} over the corrected {less} by more than half a bit a sample"
+            );
             if shift == 0 {
-                assert!(less.abs_diff(bits) * 1000 <= bits, "corrected {less} against real {bits} at {k}");
+                assert!(
+                    less.abs_diff(bits) * 1000 <= bits,
+                    "corrected {less} against real {bits} at {k}"
+                );
             }
         }
     }
@@ -1360,7 +1528,14 @@ mod tests {
         for (i, s) in ch.signal.iter_mut().enumerate() {
             *s = (i as i32 % 7) - 3;
         }
-        for (value, fits) in [(1 << 15, false), ((1 << 15) - 1, true), (-1 << 15, true), ((-1 << 15) - 1, false), (i32::MIN, false), (i32::MAX, false)] {
+        for (value, fits) in [
+            (1 << 15, false),
+            ((1 << 15) - 1, true),
+            (-1 << 15, true),
+            ((-1 << 15) - 1, false),
+            (i32::MIN, false),
+            (i32::MAX, false),
+        ] {
             ch.signal[5] = value;
             assert_eq!(ch.prepare(16, Fold::of(&ch.signal)), fits, "{value}");
         }
@@ -1377,7 +1552,8 @@ mod tests {
         let window = Window::new(n);
         let two_tones = |ch: &mut Channel| {
             for (i, s) in ch.signal.iter_mut().enumerate() {
-                *s = (12000.0 * (i as f64 * 0.35).sin() + 6000.0 * (i as f64 * 0.9).sin()).round() as i32;
+                *s = (12000.0 * (i as f64 * 0.35).sin() + 6000.0 * (i as f64 * 0.9).sin()).round()
+                    as i32;
             }
         };
         let count = |ch: &mut Channel| {
@@ -1392,20 +1568,40 @@ mod tests {
         ch.analyse_fixed();
         ch.code();
         let fixed = ch.best.bits;
-        assert!(matches!(ch.best.kind, Kind::Fixed { .. }), "{:?}", ch.best.kind);
+        assert!(
+            matches!(ch.best.kind, Kind::Fixed { .. }),
+            "{:?}",
+            ch.best.kind
+        );
         let measured = ch.measure(ch.fixed_order);
-        assert!(measured >= fixed && measured * 10 <= fixed * 11, "measured {measured} against fixed {fixed}");
+        assert!(
+            measured >= fixed && measured * 10 <= fixed * 11,
+            "measured {measured} against fixed {fixed}"
+        );
 
         let mut ch = Channel::new(n, 10);
         two_tones(&mut ch);
         ch.prepare(16, Fold::of(&ch.signal));
         count(&mut ch);
         assert!(ch.counted.is_some());
-        assert!(ch.coarse() < fixed, "counted {} against fixed {fixed}", ch.coarse());
+        assert!(
+            ch.coarse() < fixed,
+            "counted {} against fixed {fixed}",
+            ch.coarse()
+        );
         ch.finish();
         assert!(matches!(ch.best.kind, Kind::Lpc(_)), "{:?}", ch.best.kind);
-        assert!(ch.best.bits * 5 < fixed * 4, "fitted {} against fixed {fixed}", ch.best.bits);
-        assert!(ch.best.bits <= ch.coarse() && ch.coarse() * 10 <= ch.best.bits * 11, "counted {} against fitted {}", ch.coarse(), ch.best.bits);
+        assert!(
+            ch.best.bits * 5 < fixed * 4,
+            "fitted {} against fixed {fixed}",
+            ch.best.bits
+        );
+        assert!(
+            ch.best.bits <= ch.coarse() && ch.coarse() * 10 <= ch.best.bits * 11,
+            "counted {} against fitted {}",
+            ch.coarse(),
+            ch.best.bits
+        );
         assert_eq!(ch.best.folded.len() + ch.best.kind.order(), n);
 
         let mut ch = Channel::new(n, 10);
@@ -1419,9 +1615,17 @@ mod tests {
         ch.prepare(16, Fold::of(&ch.signal));
         count(&mut ch);
         ch.finish();
-        assert!(matches!(ch.best.kind, Kind::Fixed { order: 0 }), "{:?}", ch.best.kind);
+        assert!(
+            matches!(ch.best.kind, Kind::Fixed { order: 0 }),
+            "{:?}",
+            ch.best.kind
+        );
         let measured = ch.measure(0);
-        assert!(measured >= ch.best.bits && measured * 10 <= ch.best.bits * 11, "measured {measured} against fixed {}", ch.best.bits);
+        assert!(
+            measured >= ch.best.bits && measured * 10 <= ch.best.bits * 11,
+            "measured {measured} against fixed {}",
+            ch.best.bits
+        );
     }
 
     /// A channel coded on its own is coded once a block: a second
@@ -1434,15 +1638,20 @@ mod tests {
         let window = Window::new(n);
         let mut ch = Channel::new(n, 10);
         for (i, s) in ch.signal.iter_mut().enumerate() {
-            *s = (12000.0 * (i as f64 * 0.35).sin() + 6000.0 * (i as f64 * 0.9).sin()).round() as i32;
+            *s = (12000.0 * (i as f64 * 0.35).sin() + 6000.0 * (i as f64 * 0.9).sin()).round()
+                as i32;
         }
         ch.prepare(16, Fold::of(&ch.signal));
         ch.code_alone(&window, true);
         assert!(ch.coded);
-        let (bits, lost, won, alone, correction) = (ch.bits(), ch.lost, ch.won, ch.fit_alone, ch.correction);
+        let (bits, lost, won, alone, correction) =
+            (ch.bits(), ch.lost, ch.won, ch.fit_alone, ch.correction);
         assert_eq!(won, 1, "two tones are the fit's win, both codings compared");
         ch.code_alone(&window, true);
         ch.code_alone(&window, false);
-        assert_eq!((ch.bits(), ch.lost, ch.won, ch.fit_alone, ch.correction), (bits, lost, won, alone, correction));
+        assert_eq!(
+            (ch.bits(), ch.lost, ch.won, ch.fit_alone, ch.correction),
+            (bits, lost, won, alone, correction)
+        );
     }
 }
